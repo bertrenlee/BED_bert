@@ -2,6 +2,7 @@ const express = require("express");
 const sql = require("mssql");
 
 const app = express();
+app.use(express.json());
 const PORT = 3000;
 
 const dbConfig = {
@@ -16,15 +17,12 @@ const dbConfig = {
 };
 
 let pool;
-
 async function getPool() {
   if (!pool) {
     pool = await sql.connect(dbConfig);
   }
   return pool;
 }
-
-app.use(express.json());
 
 app.get("/test-db", async (req, res) => {
   try {
@@ -37,14 +35,76 @@ app.get("/test-db", async (req, res) => {
   }
 });
 
-app.get("/books", async (req, res) => {
+// GET book by ISBN
+app.get("/books/:isbn", async (req, res) => {
+  const { isbn } = req.params;
+
   try {
-    const db = await getPool();
-    const result = await db.request().query("SELECT TOP 10 * FROM dbo.Book");
-    res.json(result.recordset);
+    const pool = await getPool();
+    const result = await pool
+      .request()
+      .input("isbn", sql.Char(10), isbn)
+      .query("SELECT * FROM Book WHERE ISBN = @isbn");
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ message: "Book not found" });
+    }
+
+    return res.status(200).json(result.recordset[0]);
   } catch (err) {
-    console.error("Query error:", err);
-    res.status(500).json({ error: err.message });
+    console.error("Error fetching book by ISBN:", err);
+    return res.status(500).json({ message: "Server error" });
+  }
+});
+
+// POST book + link author in a single transaction
+// POST book + link author in a single transaction
+app.post("/books", async (req, res) => {
+  const { isbn, title, yearPublish, publisherId, bookCat, authorId } = req.body;
+
+  const pool = await getPool();
+  const transaction = new sql.Transaction(pool);
+
+  try {
+    await transaction.begin();
+
+    const bookRequest = new sql.Request(transaction);
+    const bookResult = await bookRequest
+      .input("isbn", sql.Char(10), isbn)
+      .input("title", sql.VarChar(200), title)
+      .input("yearPublish", sql.Char(4), yearPublish)
+      .input("publisherId", sql.Int, publisherId)
+      .input("bookCat", sql.Char(2), bookCat)
+      .query(`
+        INSERT INTO Book (ISBN, Title, YearPublish, PublisherID, BookCat)
+        OUTPUT INSERTED.*
+        VALUES (@isbn, @title, @yearPublish, @publisherId, @bookCat)
+      `);
+
+    const authorRequest = new sql.Request(transaction);
+    await authorRequest
+      .input("isbn", sql.Char(10), isbn)
+      .input("authorId", sql.Int, authorId)
+      .query(`
+        INSERT INTO BookAuthor (ISBN, AuthorID)
+        VALUES (@isbn, @authorId)
+      `);
+
+    await transaction.commit();
+
+    return res.status(201).json({
+      message: "Book created successfully",
+      book: bookResult.recordset[0],
+    });
+  } catch (err) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackErr) {
+      console.error("Rollback error:", rollbackErr);
+    }
+
+    console.error("Error creating book:", err);
+    return res.status(500).json({ message: "Failed to create book" });
   }
 });
 
