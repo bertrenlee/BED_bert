@@ -215,6 +215,76 @@ app.delete("/authors/:id", async (req, res) => {
   }
 });
 
+// GET one copy of a book
+app.get("/books/:isbn/copies/:copyNo", async (req, res) => {
+  try {
+    const db = await getPool();
+    const result = await db
+      .request()
+      .input("isbn", sql.Char(10), req.params.isbn)
+      .input("copyNo", sql.TinyInt, req.params.copyNo)
+      .query(
+        "SELECT ISBN, CopyNo, RentalRate, Status FROM BookCopy " +
+          "WHERE ISBN = @isbn AND CopyNo = @copyNo"
+      );
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: "Not found" });
+    }
+
+    return res.status(200).json(result.recordset[0]);
+  } catch (err) {
+    console.error("Error fetching book copy:", err);
+    return res.status(500).json({ error: "Database error" });
+  }
+});
+
+// PUT: change one copy's rental rate
+app.put("/books/:isbn/copies/:copyNo", async (req, res) => {
+  try {
+    const db = await getPool();
+    const result = await db
+      .request()
+      .input("isbn", sql.Char(10), req.params.isbn)
+      .input("copyNo", sql.TinyInt, req.params.copyNo)
+      .input("rentalRate", sql.SmallMoney, req.body.rentalRate)
+      .query(
+        "UPDATE BookCopy SET RentalRate = @rentalRate OUTPUT INSERTED.* " +
+          "WHERE ISBN = @isbn AND CopyNo = @copyNo"
+      );
+
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ error: "Not found" });
+    }
+
+    return res.status(200).json(result.recordset[0]);
+  } catch (err) {
+    console.error("Error updating rental rate:", err);
+    return res.status(500).json({ error: "Database error" });
+  }
+});
+
+// DELETE one copy of a book
+app.delete("/books/:isbn/copies/:copyNo", async (req, res) => {
+  try {
+    const db = await getPool();
+    const result = await db
+      .request()
+      .input("isbn", sql.Char(10), req.params.isbn)
+      .input("copyNo", sql.TinyInt, req.params.copyNo)
+      .query("DELETE FROM BookCopy WHERE ISBN = @isbn AND CopyNo = @copyNo");
+
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ error: "Not found" });
+    }
+
+    return res.status(204).send();
+  } catch (err) {
+    console.error("Error deleting book copy:", err);
+    return res.status(500).json({ error: "Database error" });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
 });
